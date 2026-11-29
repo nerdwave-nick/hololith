@@ -331,4 +331,8 @@ The language alone predicts no winner; these are hypotheses to measure (§7).
   the semantics stay in the API.
 - **"Beats" Qt/GTK/Godot on a workload:** ≥ 10 % better p99 input latency *or* p99 frame time /
   missed refreshes, with no regression on the other. CPU, memory and idle cost are reported only.
-- **Metal probe:** on a paid larger macOS runner with GPU acceleration.
+- **Metal probe:** keep paid runs minimal.
+  - Manual dispatch only, with a short timeout.
+  - Try the free standard runner first; use the paid GPU runner only if the free one has no
+    usable Metal device.
+  - Later Metal checks are rare, batched, manual runs.
