@@ -1,0 +1,238 @@
+# hololith architecture (proposal v0.1)
+
+Status: proposal, 2026-11-29. Not yet decided; the open questions are decision tickets in the lit
+project `feat/hololith`. Merged from two independent designs:
+- Claude: `nerdwave-uid/design/drafts/claude-hololith-arch-v1.md`;
+- astra: `nerdwave-uid/research/consult/codex-answer-16.md`.
+
+Requirements: the `feat/hololith` project description. Starting point: logis's renderer under
+`internal/` (`PROVENANCE.md`).
+
+## 1. Two products, one boundary
+
+- **Renderer**:
+  - native windows, the GPU, text, and an ordered drawing of primitives;
+  - usable on its own (a terminal grid, a launcher panel), headless for tests;
+  - optimized hard because it is narrow;
+  - no widgets, layout or app state.
+- **Toolkit** (on top, optional):
+  - element identity, layout, event routing, focus, controls, text editing, virtualization;
+  - a semantic tree for accessibility, theming.
+
+  Apps can skip it, or implement its semantics contract themselves: a terminal view must not
+  allocate a widget per cell.
+
+| Part | Owns |
+|---|---|
+| `app`, `window` + platform adapters | the native event loop, window roles (toplevel, layer, popup), outputs, seat/focus, input, clipboard/DnD, IME, activation, per-surface frame opportunities. A process may stay alive with zero mapped windows (warm, as logis needs). |
+| `gpu` (private) | device selection, surfaces/drawables, pipelines, buffers, textures, uploads, command encoding, sync, present, retirement. One device and shared caches per adapter per app. |
+| `render` (public) | logical-unit geometry, **ordered** primitives and meshes, clips, transforms, composited layers, user materials, immutable display lists, offscreen targets. Compiles a snapshot to passes and batches. |
+| `text`, `font` (public) | font matching and instances, paragraph layout, shaping, clusters, line breaking, caret/hit-test maps, raster recipes. The renderer owns the glyph textures. |
+| `ui`, `semantics`, `theme` (toolkit) | identity, layout, events, focus traversal, controls, editors, style resolution, the semantic tree. Platform bridges export it. |
+
+App-specific state stays with the apps:
+- logis: picker sessions and its socket;
+- notification server: its D-Bus name and IDs;
+- multiplexer: PTYs and grids;
+- bar: one window per output on one device.
+
+## 2. Performance strategy
+
+- **Record in paint order; retain work at the level that changes.**
+  - Callers build a list immediately or reference a frozen one.
+  - The toolkit retains keyed subtrees and re-records only invalid ones.
+  - A terminal retains row runs and swaps dirty rows.
+  - Layout, text shaping, geometry and paint invalidate separately: a colour change reuses line
+    breaks and glyph positions.
+- **Primitives:**
+  - instanced SDF quads: rects, borders, per-corner radii, gradients, analytic shadows;
+  - glyph and image quads from atlases;
+  - cached tessellated paths;
+  - scissor for rectangular clips, mask/stencil for complex ones.
+- **Batching:** batch adjacent compatible draws (pipeline, texture page, blend, clip). Add
+  GPUI-style overlap-aware reordering only if CPU profiles justify it. Barriers: destination
+  reads, masks, effect groups, translucent order.
+- **Damage:**
+  - track old and new painted bounds through clips and filter radii;
+  - reuse command lists independently of pixel damage;
+  - partial redraw only with known buffer age and accumulated damage, otherwise full redraw or a
+    maintained backing texture (benchmark its bandwidth first);
+  - send `damage_buffer` to the compositor.
+- **Memory:**
+  - per-device, byte-budgeted atlas pages (coverage glyphs, colour glyphs, small images), shared
+    by all windows of the process (GPUI keeps one per window);
+  - standalone textures for large images;
+  - upload rings and transient targets recycled on GPU completion.
+- **Go-specific:**
+  - typed reusable slices and slabs, packed instances, cached shaped runs;
+  - no Go object or cgo call per cell or per glyph;
+  - a thin native shim executes a batched command stream where cgo crossings dominate;
+  - measure allocations per warm frame, GC assist time and cgo crossings as release metrics.
+- **Not now:** GPU path tiling, indirect draws, bindless descriptors and compute culling. Add
+  them only against a measured bottleneck.
+
+Why a Go library can compete:
+- retained rows and subtrees instead of whole-window rebuilds;
+- shared atlases across windows;
+- zero idle wake-ups;
+- damage-limited redraw.
+
+The language alone predicts no winner; these are hypotheses to measure (§7).
+
+## 3. GPU backends and shaders
+
+- **A private, pass-level GPU interface.** Create resources and pipelines, upload spans, encode
+  render (and capability-gated compute) passes, submit, present, query completion. Each pass
+  declares reads and writes, formats, load/store, blend, scissor and samples.
+  - Vulkan: barriers/layouts, swapchain recreation, device loss.
+  - Metal: command buffers, encoders, CAMetalLayer drawables.
+  - GLES: FBOs, state caching, EGL swaps.
+  - No Go method per GL state change.
+- **Order:**
+  1. GLES 3 (the existing logis code, the reference and fallback);
+  2. Vulkan (primary on Linux);
+  3. Metal (macOS).
+  Desktop core-profile GL only if a target needs it.
+- **Conventions defined once:** texture origin, pixel centers, premultiplied alpha, sRGB/linear,
+  readback. The legacy logis colour profile is preserved where goldens need it.
+- **Shaders:**
+  - one authoring language for built-in and user shaders: **Vulkan-semantics GLSL** with a
+    documented resource ABI;
+  - pipeline: glslang → SPIR-V → SPIRV-Tools validation → SPIRV-Cross (reflection, MSL, ESSL 3.00);
+  - a Go asset tool builds **shader bundles** (stages, entry points, reflection, requirements,
+    compiler versions, content hash), so apps don't link the C++ compilers. A separate compiler
+    helper handles live editing and hot reload;
+  - pipelines are cached by shader, layout, format and driver, and common variants are
+    prewarmed;
+  - logis's `mainImage` custom-shader interface is kept through an adapter.
+- **"Full custom":**
+  - user vertex and fragment programs, meshes, textures, uniforms, offscreen and chained passes;
+  - compute and storage only where the backend supports it (not GLES 3.0), with a precise
+    capability error or the author's fallback;
+  - alternatives considered: Slang (if compute/generics dominate), WGSL (if WebGPU becomes
+    primary).
+
+## 4. Text
+
+- **Shaping: HarfBuzz via cgo**, one call per run, positioned glyphs copied in bulk. logis's Go
+  shaper stays as a migration oracle until parity.
+- **Fonts:**
+  - fontconfig (Linux) and Core Text (macOS) for matching and fallback;
+  - exact face identity, variations and palettes;
+  - fallback chosen over whole clusters, re-shaping with joining context.
+- **hololith owns** wrapping (UAX #14), bidi visual order, graphemes, carets (including ligature
+  carets and RTL affinity) and selection. Explicit maps cover UTF-8, clusters and native offsets
+  (Cocoa uses UTF-16).
+- **Raster:**
+  - FreeType on Linux, a matching Core Text/Core Graphics path on macOS;
+  - hinted grayscale by default, fractional pen positions with a few subpixel phases;
+  - LCD AA optional for known opaque outputs;
+  - colour fonts tested explicitly: CBDT, sbix, COLRv0/v1 (needs a paint-graph renderer),
+    SVG-in-OT.
+- **Terminal `GridRun` path:**
+  - shape contiguous style/direction runs, retain row results, re-shape dirty spans across
+    ligature boundaries;
+  - procedural box, block, braille, Powerline and sextant glyphs (kitty-style) on shared,
+    rounded device-pixel cell edges, so nothing seams at 1.25×;
+  - accessible and copyable content stays the original characters.
+
+## 5. Platform integration and pacing
+
+- **Wayland:**
+  - one display per app; xdg toplevels and popups; layer-shell only when requested;
+  - configure/ack, popup grabs, old-generation callbacks ignored;
+  - fractional scale N/120 with viewporter (integer fallback);
+  - input and hit-testing in logical units;
+  - text-input-v3 transactions, cursor-shape with image fallback, clipboard/primary/DnD,
+    xdg-activation tokens from real input serials.
+- **Pacing** (measured in `nerdwave-uid/research/results/RESULTS.md` §25):
+  - a dirty bit and at most one outstanding frame callback per surface;
+  - paced animation on the callback, focused input immediate;
+  - zero wake-ups when idle, no global timer;
+  - presentation feedback with output and clock identity.
+  - Atomic multi-window presentation is not guaranteed by any backend; batch ready siblings
+    opportunistically.
+- **macOS:**
+  - AppKit on the process main thread (the Go launcher locks the initial goroutine there);
+  - a small Objective-C bridge (NSApplication, NSWindow/NSPanel, NSView, menus, pasteboard,
+    drag, `NSTextInputClient`);
+  - CAMetalLayer sized in backing pixels and rebuilt on display migration;
+  - per-layer `CAMetalDisplayLink` (ProMotion);
+  - on-demand rendering when idle, paused when occluded.
+- **Threading:**
+  - a native/UI event owner (main thread on macOS) and a locked render owner per device;
+  - snapshots go through a bounded per-window mailbox where only obsolete drawings are
+    superseded;
+  - input, edits, a11y actions, configure/close and resource destruction stay ordered;
+  - native targets are destroyed only after render completion acknowledges them.
+  - Rationale: the uidd experiment (RESULTS §25) showed a separate GPU owner keeps input flowing
+    through a 500 ms GPU stall.
+
+## 6. Accessibility, theming, hot reload
+
+- **Semantic snapshot** published with layout: stable IDs, roles, labels/values, states,
+  relations, actions, order, focus, bounds, text and selection ranges.
+  - Bridges answer from the last coherent snapshot.
+  - Actions route through the same commands as input.
+  - Linux: AT-SPI2 over D-Bus (Accessible, Component, Action, Text/EditableText, Selection,
+    Value).
+  - macOS: NSAccessibility.
+  - Verified with Orca and VoiceOver.
+- **Theme reload is a resource transaction:**
+  - parse, validate, compile shaders and resolve fonts off the UI path;
+  - publish one generation at a frame boundary;
+  - keep the previous one on failure;
+  - invalidate exactly what changed (layout for metrics, paint for colours, pipelines for
+    shaders).
+- **UI code reload:** developer reload restarts the Go process with optional serialized state.
+  No Go plugin ABI.
+
+## 7. Toolkit scope (proposed: the middle tier)
+
+| Tier | Contents | Assessment |
+|---|---|---|
+| Renderer + window host | canvas, text, windows | ship first; every app otherwise rebuilds focus, editing and a11y |
+| **Accessible desktop controls** | keyed composition, stack/flex layout, focus/actions, buttons, menus, scroll/virtual lists, single- and multi-line editor, theme resolution | **recommended target**, built against real launcher, notification and chat flows |
+| Full framework | rich documents, tables/docking, declarative tooling, broad catalog | only with a named consumer |
+
+## 8. Benchmarks: how "beat Qt / match GPUI" is decided
+
+- **Two comparisons:**
+  1. replay an equivalent draw list offscreen (renderer only);
+  2. idiomatic visible workloads per toolkit: GPUI, Qt Quick, Qt Widgets, GTK4/GSK, Godot.
+- **Rules:** pinned versions, release builds, each toolkit's production setup plus a matched
+  backend subset.
+- **Traces:**
+  - launcher: cold/warm open, one key after idle and next to an animation;
+  - terminal: echo, dense scroll, sparse updates, ligatures and emoji, one and six windows;
+  - virtualized chat: RTL/CJK/emoji, images, selection, IME and a11y active;
+  - bar/notification: custom shader, translucent overlap, blur, rapid resize, mixed outputs.
+- **Metrics:**
+  - presented-revision latency p50/p95/p99, missed refreshes, CPU per change;
+  - GC/cgo profiles, PSS, GPU memory, energy;
+  - image correctness.
+- **Hardware:** Intel/AMD/NVIDIA on Wayland and Apple silicon, at fixed 60/120 Hz and VRR.
+- **Proposed rule:**
+  - *matches GPUI* on a workload: the paired 95 % upper bound of added p99 latency is < 1 ms and
+    missed refreshes rise by < 1 pp;
+  - *beats Qt/GTK/Godot*: e.g. ≥ 10 % less CPU at that latency gate, regressions disclosed.
+
+## 9. Delivery order (proposed)
+
+1. Keep the copied GLES goldens passing.
+2. Add the ordered snapshot and the native input and semantics contracts.
+3. Prove one material and one HarfBuzz-shaped editable mixed-script row on all three backends,
+   plus a terminal row with ligatures and procedural box glyphs.
+4. Switch logis over through an adapter.
+5. Ship the second app (the notification server) and publish paired measurements.
+
+## 10. Where the two designs differed
+
+- **Wayland transport.** Claude: logis's pure-Go wire with own dmabuf presentation (better input
+  latency while animating, grouped commits). astra: standard Vulkan WSI and EGL WSI, which both
+  need libwayland's `wl_display`. A pure-Go wire therefore means own dmabuf presentation on every
+  Linux backend. → decision ticket.
+- **Batching.** Claude: GPUI-style overlap reordering from the start. astra: adjacent batching
+  first, reorder on measured need. Adopted: astra's order.
+- **macOS validation.** astra wants a real Mac before APIs stabilize, but Nick has none. →
+  decision ticket.
