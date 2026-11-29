@@ -1,4 +1,6 @@
-# Manual-only Metal availability probe (lit feat/hololith). Paid runs must stay rare:
+# Manual-only Metal availability probe (lit feat/hololith). GitHub dispatches only workflows that
+# exist on the default branch: this file must be on main; then pick the metal-probe ref.
+# Paid runs must stay rare:
 # start with the free standard runner; use a larger (paid, GPU-accelerated) runner only if the
 # free one has no usable Metal device.
 name: metal-probe
@@ -23,6 +25,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: System
-        run: sw_vers; sysctl -n machdep.cpu.brand_string; system_profiler SPDisplaysDataType || true
+        run: |
+          echo "runner_label=${{ inputs.runner }} image_os=$ImageOS image_version=$ImageVersion"
+          sw_vers; sysctl -n machdep.cpu.brand_string; system_profiler SPDisplaysDataType || true
       - name: Probe
         run: go run ./cmd/metal-probe

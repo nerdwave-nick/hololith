@@ -14,6 +14,7 @@ package main
 #import <Metal/Metal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static const char *kSource =
     "#include <metal_stdlib>\n"
@@ -32,11 +33,21 @@ static const char *kSource =
     "  return float4(float(v & 255u) / 255.0, float((v >> 8) & 255u) / 255.0, float((v >> 16) & 255u) / 255.0, 1.0);\n"
     "}\n";
 
+// category: "no_device" (no usable Metal device: try a GPU runner) vs "shader"/"pipeline"/"execution"
+// (Metal present, our code or the runner failed) vs "pixels" (ran, wrong result).
+static int fail_cat(char *out, int outlen, const char *cat, const char *what, NSError *err);
 static int fail(char *out, int outlen, const char *what, NSError *err) {
+    const char *cat = "execution";
+    if (strstr(what, "MTLCreateSystemDefaultDevice")) cat = "no_device";
+    else if (strstr(what, "newLibrary")) cat = "shader";
+    else if (strstr(what, "pipeline")) cat = "pipeline";
+    return fail_cat(out, outlen, cat, what, err);
+}
+static int fail_cat(char *out, int outlen, const char *cat, const char *what, NSError *err) {
     NSString *msg = err ? err.localizedDescription : @"";
     msg = [msg stringByReplacingOccurrencesOfString:@"\"" withString:@"'"];
     msg = [msg stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
-    snprintf(out, outlen, "{\"metal\":false,\"stage\":\"%s\",\"error\":\"%s\",\"os\":\"%s\"}", what, msg.UTF8String,
+    snprintf(out, outlen, "{\"metal\":false,\"category\":\"%s\",\"stage\":\"%s\",\"error\":\"%s\",\"os\":\"%s\"}", cat, what, msg.UTF8String,
              [[NSProcessInfo processInfo] operatingSystemVersionString].UTF8String);
     return 1;
 }
@@ -111,9 +122,9 @@ int hololith_metal_probe(char *out, int outlen) {
             if ([dev supportsFamily:fams[i]]) fam = [fam stringByAppendingFormat:@"%s%s", fam.length ? "," : "", names[i]];
         snprintf(out, outlen,
                  "{\"metal\":true,\"device\":\"%s\",\"families\":\"%s\",\"unified_memory\":%s,\"low_power\":%s,"
-                 "\"os\":\"%s\",\"gpu_ms\":%.3f,\"pixels\":4096,\"bad_pixels\":%d,\"verdict\":\"%s\"}",
+                 "\"os\":\"%s\",\"gpu_ms\":%.3f,\"pixels\":4096,\"bad_pixels\":%d,\"category\":\"%s\",\"verdict\":\"%s\"}",
                  dev.name.UTF8String, fam.UTF8String, dev.hasUnifiedMemory ? "true" : "false", dev.isLowPower ? "true" : "false",
-                 [[NSProcessInfo processInfo] operatingSystemVersionString].UTF8String, ms, bad, bad ? "fail" : "pass");
+                 [[NSProcessInfo processInfo] operatingSystemVersionString].UTF8String, ms, bad, bad ? "pixels" : "ok", bad ? "fail" : "pass");
         return bad ? 1 : 0;
     }
 }
