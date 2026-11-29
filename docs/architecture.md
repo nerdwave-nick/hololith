@@ -321,6 +321,19 @@ The language alone predicts no winner; these are hypotheses to measure (§7).
 6. logis panel parity (including the CRT, glitch and custom passes left out of the import), then
    migration. logis stays on its working version until then.
 
+**Presenter spike result (2026-11-29).** Own dmabuf presentation with the implicit-sync bridge
+is pixel-correct on Intel (asteria, 60 Hz) and NVIDIA (persephone, RTX 4070 SUPER,
+nvidia-open 620.73.04, 120 Hz):
+- 0 stale, torn or undecodable captures; resize works; no premature reuse; the checker's
+  injected-stale self-test is caught on both GPUs;
+- niri waits exactly for our fence (NVIDIA: late frames presented 49.6 ms / 216 ms after commit
+  with 40 / 200 ms holds) and does not wait without it, so hololith always installs the fence;
+- method lesson: niri serves screencopy only at its next redraw, so the checker needs another
+  client keeping the output busy to see the stale window.
+
+Data: `nerdwave-uid/research/results/present-spike-*.jsonl`. Still open: the wl_shm fallback.
+AMD and syncobj come later.
+
 **Review-17 decisions (Nick, 2026-11-29):**
 - **Presenter spike first:** Intel (asteria) as control, plus an NVIDIA machine Nick names
   (ticket "Spike: pixel-verified own dmabuf presentation").
