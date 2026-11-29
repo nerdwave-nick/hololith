@@ -1,4 +1,23 @@
-# hololith architecture (proposal v0.1)
+# hololith architecture (v0.2)
+
+## Decisions (Nick, 2026-11-29; decision tickets in lit `feat/hololith`, all closed)
+
+| Topic | Decision |
+|---|---|
+| Language | **Go** for now; a hybrid (native core behind a C ABI) stays open |
+| Toolkit scope | **Accessible desktop controls** tier (§7); renderer importable on its own |
+| UI-code reload | **Restart with serialized state**; themes, shaders, fonts reload live |
+| macOS | **macOS 14+**; first probe Metal on GitHub Actions macOS runners, then decide (CI vs cloud Mac vs defer). No local macOS VMs (licence; no Metal without GPU passthrough) |
+| Custom shaders | **Graphics + compute** (vertex/fragment, meshes, multipass, compute/storage), Vulkan-semantics GLSL → SPIR-V → MSL; **trusted sources only** (apps, local themes) |
+| Text | **Keep and extend the Go shaper** (no HarfBuzz linked; HarfBuzz is the offline reference oracle); FreeType raster on Linux, **Core Text on macOS** |
+| Native code | **Own C/ObjC allowed; per-backend command executor from the start** (one cgo crossing per frame) plus the macOS ObjC bridge |
+| GPU backends | **Vulkan + Metal only; OpenGL dropped.** Vulkan first. The imported GLES renderer is the frozen pixel reference until Vulkan matches it, then removed |
+| Wayland | **Pure-Go wire + own dmabuf presentation** (no libwayland, no WSI) |
+| Performance gates | **Input latency and frame tails**, with the proposed comparison rule (§8); idle cost and memory reported, not gated |
+| Accessibility | All four flows eventually (launcher, notifications, chat composer, terminal); **low priority, moved to the back**; own AT-SPI/D-Bus and NSAccessibility. The semantics contract stays in the element API from the start |
+
+The sections below are the v0.1 proposal. Where a decision above differs (OpenGL, HarfBuzz,
+the GLES-first order, desktop GL), the decision wins.
 
 Status: proposal, 2026-11-29. Not yet decided; the open questions are decision tickets in the lit
 project `feat/hololith`. Merged from two independent designs:
