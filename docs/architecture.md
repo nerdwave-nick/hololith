@@ -1,5 +1,8 @@
 # hololith architecture (v0.3)
 
+> **Requirements authority:** the shared specification is the description of lit project
+> `feat/hololith` (revision 3, 2026-11-29). This document is the design rationale behind it.
+
 ## Decisions (Nick, 2026-11-29; decision tickets in lit `feat/hololith`, all closed)
 
 | Topic | Decision |
