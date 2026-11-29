@@ -1,4 +1,4 @@
-# hololith architecture (v0.2)
+# hololith architecture (v0.3)
 
 ## Decisions (Nick, 2026-11-29; decision tickets in lit `feat/hololith`, all closed)
 
@@ -17,7 +17,10 @@
 | Accessibility | All four flows eventually (launcher, notifications, chat composer, terminal); **low priority, moved to the back**; own AT-SPI/D-Bus and NSAccessibility. The semantics contract stays in the element API from the start |
 
 The sections below are the v0.1 proposal. Where a decision above differs (OpenGL, HarfBuzz,
-the GLES-first order, desktop GL), the decision wins.
+the GLES-first order, desktop GL), the decision wins. §§3, 4, 9 and 10 are **historical in the
+parts that prescribe GLES/ESSL, runtime HarfBuzz, three backends or undecided scope**. v0.3 adds
+§11 (contracts) and §12 (review 17: proposed order and open points), from astra's challenge
+`nerdwave-uid/research/consult/codex-answer-17.md`.
 
 Status: proposal, 2026-11-29. Not yet decided; the open questions are decision tickets in the lit
 project `feat/hololith`. Merged from two independent designs:
@@ -196,7 +199,7 @@ The language alone predicts no winner; these are hypotheses to measure (§7).
   - Linux: AT-SPI2 over D-Bus (Accessible, Component, Action, Text/EditableText, Selection,
     Value).
   - macOS: NSAccessibility.
-  - Verified with Orca and VoiceOver.
+  - Acceptance criterion (not yet met): verified with Orca and VoiceOver.
 - **Theme reload is a resource transaction:**
   - parse, validate, compile shaders and resolve fonts off the UI path;
   - publish one generation at a frame boundary;
@@ -255,3 +258,71 @@ The language alone predicts no winner; these are hypotheses to measure (§7).
   first, reorder on measured need. Adopted: astra's order.
 - **macOS validation.** astra wants a real Mac before APIs stabilize, but Nick has none. →
   decision ticket.
+
+## 11. Contracts to settle before migration (review 17)
+
+- **Executor packet** (decision: one native crossing per ready batch).
+  - Go owns draw order, adjacent batching, damage, logical resource lifetimes and pass
+    dependencies.
+  - Each executor translates the *declared resource use* (reads/writes, formats, load/store) into
+    native encoders, synchronization (Vulkan barriers/layouts, Metal encoders/fences) and
+    retirement acknowledgments.
+  - The packet is backend-neutral, **not Vulkan-shaped**: Metal must not emulate layouts,
+    barriers or swapchains.
+  - It stays private until one compute-then-draw fixture runs identically on both backends.
+  - Resource creation and callbacks are counted separately from the hot submission.
+- **Snapshot and lifetime.**
+  - Per-window immutable revisions carry: surface generation, size/scale, damage, ordered draws,
+    retained resource versions.
+  - Only pending draws whose effects can be discarded may be replaced. Persistent compute writes,
+    uploads, readbacks and destruction need ordered completion or explicit cancellation.
+  - Asynchronous upload data is copied into owned storage.
+  - An exported slot retires only after local GPU use *and* compositor release.
+- **Device loss.** Handles carry a device epoch. On loss: fail outstanding work, invalidate old
+  handles, rebuild from CPU recipes or tell the app to reset GPU-only state.
+- **Multi-window.**
+  - Each window has its own pacing, pool generation and feedback.
+  - Test: delay one window's release during resize/close and check that a focused sibling still
+    presents.
+  - Grouped commits give no cross-window atomicity guarantee.
+- **Text identity.**
+  - Pin font, face index, variation axes, features and direction in every shaped run.
+  - On macOS, shape with the exact face/tables Core Text selected and draw those glyph IDs at the
+    computed positions on that same instance. A silent face substitution would draw different
+    characters.
+- **Offsets.** Explicit conversion between UTF-8, grapheme clusters, platform character offsets
+  and Cocoa UTF-16 ranges, shared by editing, IME and accessibility.
+- **Developer restart.** Restores versioned app state (draft, selection, scroll), ends the old IME
+  transaction, reacquires native services. A terminal's PTYs need a surviving owner (the session
+  server). Never replay actions.
+- **Comparison counting.** Presented, superseded and discarded work are all counted against the
+  same input trace, so dropping late revisions cannot improve p99. A p99 frame-interval budget is
+  defined per refresh rate.
+
+## 12. Review 17: proposed order and open points
+
+**Proposed order (supersedes §9):**
+1. **Linux presenter spike** (the riskiest assumption: our own dmabuf presentation decides
+   whether any window opens):
+   - one surface, a three-buffer pool, revision stamps in opposite corners;
+   - one delayed GPU submission, reuse cycles, a resize with an old buffer outstanding;
+   - capture the composed output and match stamps to presentation records.
+   - **Pass:** import succeeds, stamps match on every checked presentation, no premature reuse,
+     progress after resize.
+   - Hardware: proprietary NVIDIA, with Intel as control. Plus the wl_shm fallback.
+   - The Intel dmabuf experiment saw 240 stale reads in 241 delayed frames with driver-implicit
+     fencing, and the uidd prototype never checked displayed pixels.
+2. **Metal CI probe:** a named runner image, a real Metal device, known pixels from a
+   compute-then-draw readback.
+3. One shared material (compute + draw fixture) on both backends.
+4. One editable accessible row: mixed-script text, selection, IME, an AT-SPI field.
+5. The terminal row.
+6. logis panel parity (including the CRT, glitch and custom passes left out of the import), then
+   migration. logis stays on its working version until then.
+
+**Open points for Nick** (from review 17; see the conversation and tickets for outcomes):
+- shaper coverage gate;
+- accessibility order;
+- the "beats" metric;
+- the NVIDIA test machine;
+- macOS GPU runners.
