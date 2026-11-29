@@ -237,7 +237,8 @@ The language alone predicts no winner; these are hypotheses to measure (§7).
 - **Proposed rule:**
   - *matches GPUI* on a workload: the paired 95 % upper bound of added p99 latency is < 1 ms and
     missed refreshes rise by < 1 pp;
-  - *beats Qt/GTK/Godot*: e.g. ≥ 10 % less CPU at that latency gate, regressions disclosed.
+  - *beats Qt/GTK/Godot*: ≥ 10 % better p99 input latency or p99 frame time/missed refreshes,
+    with no regression on the other (decided; see §12).
 
 ## 9. Delivery order (proposed)
 
@@ -320,9 +321,14 @@ The language alone predicts no winner; these are hypotheses to measure (§7).
 6. logis panel parity (including the CRT, glitch and custom passes left out of the import), then
    migration. logis stays on its working version until then.
 
-**Open points for Nick** (from review 17; see the conversation and tickets for outcomes):
-- shaper coverage gate;
-- accessibility order;
-- the "beats" metric;
-- the NVIDIA test machine;
-- macOS GPU runners.
+**Review-17 decisions (Nick, 2026-11-29):**
+- **Presenter spike first:** Intel (asteria) as control, plus an NVIDIA machine Nick names
+  (ticket "Spike: pixel-verified own dmabuf presentation").
+- **Shaper:** a timeboxed coverage gate. On a slip, narrow the advertised coverage and keep the Go
+  shaper.
+- **Accessibility:** designed in from the start. A small spike gets one editable field working
+  through AT-SPI with Orca to validate the API; after that the bridges stay unimplemented while
+  the semantics stay in the API.
+- **"Beats" Qt/GTK/Godot on a workload:** ≥ 10 % better p99 input latency *or* p99 frame time /
+  missed refreshes, with no regression on the other. CPU, memory and idle cost are reported only.
+- **Metal probe:** on a paid larger macOS runner with GPU acceleration.
