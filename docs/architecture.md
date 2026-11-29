@@ -12,7 +12,7 @@
 | Text | **Keep and extend the Go shaper** (no HarfBuzz linked; HarfBuzz is the offline reference oracle); FreeType raster on Linux, **Core Text on macOS** |
 | Native code | **Own C/ObjC allowed; per-backend command executor from the start** (one cgo crossing per frame) plus the macOS ObjC bridge |
 | GPU backends | **Vulkan + Metal only; OpenGL dropped.** Vulkan first. The imported GLES renderer is the frozen pixel reference until Vulkan matches it, then removed |
-| Wayland | **Pure-Go wire + own dmabuf presentation** (no libwayland, no WSI) |
+| Wayland | **Pure-Go wire + own dmabuf presentation** (no libwayland, no WSI), with a required **wl_shm fallback**: render with Vulkan (hardware, Venus or lavapipe) and copy into shared memory when the compositor won't take our dmabufs (VMs, pixman compositors). Degraded mode, reported. VM matrix: passthrough, Venus, GL-only VMs, no 3D |
 | Performance gates | **Input latency and frame tails**, with the proposed comparison rule (§8); idle cost and memory reported, not gated |
 | Accessibility | All four flows eventually (launcher, notifications, chat composer, terminal); **low priority, moved to the back**; own AT-SPI/D-Bus and NSAccessibility. The semantics contract stays in the element API from the start |
 
