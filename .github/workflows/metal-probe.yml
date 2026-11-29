@@ -1,0 +1,28 @@
+# Manual-only Metal availability probe (lit feat/hololith). Paid runs must stay rare:
+# start with the free standard runner; use a larger (paid, GPU-accelerated) runner only if the
+# free one has no usable Metal device.
+name: metal-probe
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner label (free: macos-15; paid GPU: macos-15-xlarge)"
+        required: true
+        default: macos-15
+concurrency:
+  group: metal-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: System
+        run: sw_vers; sysctl -n machdep.cpu.brand_string; system_profiler SPDisplaysDataType || true
+      - name: Probe
+        run: go run ./cmd/metal-probe
